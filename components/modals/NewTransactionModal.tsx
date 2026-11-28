@@ -1,7 +1,8 @@
 "use client"
 
 import { supabase } from "@/lib/supabase"
-import { useState, useEffect } from "react"
+import { useState, useEffect, useRef, useId } from "react"
+import { Search, Plus, ChevronDown, Check, X } from "lucide-react"
 import { useFinanceStore } from "../../store/financeStore"
 import { v4 as uuidv4 } from "uuid"
 
@@ -35,6 +36,9 @@ export default function NewTransactionModal({ open, onClose, financialMonths }: 
   const [installmentOriginal, setInstallmentOriginal] = useState<string | null>(null)
 
   const [descriptions,setDescriptions] = useState<string[]>([])
+  const [categories, setCategories] = useState<string[]>([])
+  const [configError, setConfigError] = useState("")
+  const [descriptionBusy, setDescriptionBusy] = useState(false)
   const [payments,setPayments] = useState<string[]>([])
   const [cards,setCards] = useState<string[]>([])
   const [gerarEstornoReembolso, setGerarEstornoReembolso] = useState(false)
@@ -50,6 +54,7 @@ export default function NewTransactionModal({ open, onClose, financialMonths }: 
 
   function resetForm() {
 
+    setDescriptionBusy(false)
     setEditId(null)
     setData("")
     setTipo("")
@@ -71,6 +76,7 @@ export default function NewTransactionModal({ open, onClose, financialMonths }: 
   }
 
   function handleClose() {
+    if (descriptionBusy) return
     resetForm()
     onClose()
   }
@@ -127,11 +133,17 @@ export default function NewTransactionModal({ open, onClose, financialMonths }: 
   // carregar dados das configurações
   useEffect(()=>{
 
-    async function loadConfig(){
+    if (!open) return
 
-      const {data:desc} = await supabase
+    let active = true
+    async function loadConfig(){
+      const { data: auth } = await supabase.auth.getUser()
+      if (!active || !auth.user) return
+
+      const {data:desc, error:descError} = await supabase
       .from("description_categories")
-      .select("description")
+      .select("description, category")
+      .eq("user_id", auth.user.id)
       .order("description")
 
       const {data:pay} = await supabase
@@ -144,15 +156,23 @@ export default function NewTransactionModal({ open, onClose, financialMonths }: 
       .select("name")
       .order("name")
 
-      if(desc) setDescriptions(desc.map(i=>i.description))
+      if (!active) return
+      if (descError) {
+        setConfigError("Não foi possível carregar as descrições e categorias.")
+      } else if (desc) {
+        setConfigError("")
+        setDescriptions(Array.from(new Set<string>(desc.map(i => i.description).filter(Boolean))).sort((a,b) => a.localeCompare(b, "pt-BR")))
+        setCategories(Array.from(new Set<string>(desc.map(i => i.category).filter(Boolean))).sort((a,b) => a.localeCompare(b, "pt-BR")))
+      }
       if(pay) setPayments(pay.map(i=>i.name))
       if(cards) setCards(cards.map(i=>i.name))
 
     }
 
     loadConfig()
+    return () => { active = false }
 
-  },[])
+  },[open])
 
   function formatDateLocal(date: Date) {
 
@@ -277,6 +297,7 @@ function handleEdit(event: any) {
 
   useEffect(() => {
     async function handleKeyDown(e: KeyboardEvent) {
+      if (e.defaultPrevented || (e.target instanceof Element && e.target.closest("[data-description-picker]"))) return
       if (e.key === "Escape") {
         handleClose()
         return
@@ -308,6 +329,7 @@ function handleEdit(event: any) {
   }, [
     open,
     isSaving,
+    descriptionBusy,
     data,
     tipo,
     descricao,
@@ -380,6 +402,7 @@ function handleEdit(event: any) {
     return originalDate
   }
   function isFormValid() {
+    if (descriptionBusy) return false
     if (!data || !tipo || !descricao || !valor || !status || !formaPagamento) {
       return false
     }
@@ -542,7 +565,7 @@ function handleEdit(event: any) {
     return true
   }
   async function handleSave() {
-    if (isSaving) return
+    if (isSaving || descriptionBusy) return
 
     setIsSaving(true)
 
@@ -857,20 +880,19 @@ function handleEdit(event: any) {
 
 
           {/* DESCRIÇÃO DINÂMICA */}
-
-          <select
-            value={descricao || ""}
-            onChange={(e)=>setDescricao(e.target.value)}
-            className={inputStyle}
-          >
-
-            <option value="">Descrição</option>
-
-            {descriptions.map(d=>(
-              <option key={d} value={d}>{d}</option>
-            ))}
-
-          </select>
+          <DescriptionPicker
+            value={descricao}
+            onChange={setDescricao}
+            descriptions={descriptions}
+            categories={categories}
+            configError={configError}
+            onBusyChange={setDescriptionBusy}
+            onCreated={(description) => {
+              setDescriptions(prev => Array.from(new Set([...prev, description])).sort((a,b) => a.localeCompare(b, "pt-BR")))
+              setDescricao(description)
+            }}
+            disabled={isSaving}
+          />
 
 
           <input
@@ -996,18 +1018,14 @@ function handleEdit(event: any) {
 
             {gerarEstornoReembolso && (
               <div className="grid gap-3">
-                <select
+                <DescriptionPicker
                   value={descricaoEstornoReembolso}
-                  onChange={(e) => setDescricaoEstornoReembolso(e.target.value)}
-                  className={inputStyle}
-                >
-                  <option value="">Selecione o estorno/reembolso</option>
-                  {estornoReembolsoOptions.map((d: string) => (
-                    <option key={d} value={d}>
-                      {d}
-                    </option>
-                  ))}
-                </select>
+                  onChange={setDescricaoEstornoReembolso}
+                  descriptions={estornoReembolsoOptions}
+                  categories={categories}
+                  placeholder="Selecione o estorno/reembolso"
+                  disabled={isSaving}
+                />
 
                 <div className="grid grid-cols-2 gap-3">
                   <input
@@ -1113,4 +1131,178 @@ function handleEdit(event: any) {
 
   )
 
+}
+
+// Seletor pesquisável: a busca nunca substitui a descrição selecionada.
+function normalizeDescription(value: string) {
+  return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase("pt-BR").trim()
+}
+
+type DescriptionPickerProps = {
+  value: string
+  onChange: (value: string) => void
+  descriptions: string[]
+  categories: string[]
+  onCreated?: (value: string) => void
+  configError?: string
+  onBusyChange?: (busy: boolean) => void
+  placeholder?: string
+  disabled?: boolean
+}
+
+function DescriptionPicker({ value, onChange, descriptions, categories, onCreated, configError, onBusyChange, placeholder = "Descrição", disabled }: DescriptionPickerProps) {
+  const [expanded, setExpanded] = useState(false)
+  const [query, setQuery] = useState("")
+  const [adding, setAdding] = useState(false)
+  const [name, setName] = useState("")
+  const [category, setCategory] = useState("")
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState("")
+  const rootRef = useRef<HTMLDivElement>(null)
+  const savingRef = useRef(false)
+  const panelId = useId()
+  useEffect(() => {
+    onBusyChange?.(adding || saving)
+    return () => onBusyChange?.(false)
+  }, [adding, saving, onBusyChange])
+  const options = Array.from(new Set([...descriptions, ...(value ? [value] : [])]))
+  const results = options.filter(d => normalizeDescription(d).includes(normalizeDescription(query)))
+  const duplicate = descriptions.some(d => normalizeDescription(d) === normalizeDescription(name))
+  const canCreate = !!name.trim() && !!category && categories.includes(category) && !duplicate && !configError && !saving && !disabled
+
+  useEffect(() => {
+    function outside(event: PointerEvent) {
+      if (!rootRef.current?.contains(event.target as Node)) setExpanded(false)
+    }
+    document.addEventListener("pointerdown", outside)
+    return () => document.removeEventListener("pointerdown", outside)
+  }, [])
+
+  function startAdding() {
+    setName(expanded && query !== value ? query.trim() : "")
+    setCategory("")
+    setError("")
+    setExpanded(false)
+    setAdding(true)
+  }
+
+  async function createDescription() {
+    if (!canCreate || savingRef.current || !onCreated) return
+    savingRef.current = true
+    setSaving(true)
+    setError("")
+    const description = name.trim().toUpperCase()
+    try {
+      const { data: auth, error: authError } = await supabase.auth.getUser()
+      if (authError || !auth.user) throw new Error("Sessão indisponível. Entre novamente.")
+      // Confere a categoria e duplicidades na base do usuário antes de inserir.
+      const { data: rows, error: readError } = await supabase.from("description_categories").select("description, category").eq("user_id", auth.user.id)
+      if (readError) throw readError
+      if (!rows?.some(row => row.category === category)) {
+        setError("Esta categoria não está mais disponível. Reabra o modal.")
+        return
+      }
+      if (rows.some(row => normalizeDescription(row.description || "") === normalizeDescription(description))) {
+        setError("Essa descrição já existe. Reabra o modal para atualizar a lista.")
+        return
+      }
+      const { error: insertError } = await supabase.from("description_categories").insert({ user_id: auth.user.id, description, category })
+      if (insertError) {
+        setError(insertError.code === "23505" ? "Essa descrição já existe." : "Não foi possível cadastrar a descrição. Tente novamente.")
+        return
+      }
+      onCreated(description)
+      setAdding(false)
+      setQuery("")
+    } catch (err) {
+      console.error("Erro ao cadastrar descrição:", err)
+      setError("Não foi possível cadastrar a descrição. Verifique sua conexão e sessão.")
+    } finally {
+      savingRef.current = false
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div ref={rootRef} data-description-picker className="min-w-0 space-y-2" onBlur={(event) => {
+      if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget as Node)) setExpanded(false)
+    }} onKeyDown={(event) => {
+      if (event.key === "Enter" || event.key === "Escape") {
+        event.stopPropagation()
+        if (event.key === "Escape") {
+          event.preventDefault()
+          if (!saving) { setExpanded(false); setAdding(false) }
+        } else if (event.target instanceof HTMLInputElement) {
+          event.preventDefault()
+          if (adding) void createDescription()
+          else if (expanded && results.length === 1) { onChange(results[0]); setExpanded(false); setQuery("") }
+        }
+      }
+    }}>
+      <div className="flex min-w-0 items-stretch gap-2">
+        <div className="flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-lg border border-gray-300 bg-white px-3 focus-within:border-blue-500 focus-within:ring-2 focus-within:ring-blue-200">
+          <Search size={16} className="shrink-0 text-slate-400" />
+          <input
+            type="text"
+            value={expanded ? query : value}
+            placeholder={placeholder}
+            aria-label={placeholder}
+            aria-expanded={expanded}
+            aria-controls={expanded ? panelId : undefined}
+            autoComplete="off"
+            disabled={disabled || saving || adding}
+            onFocus={(event) => {
+              if (!expanded) {
+                setQuery(value)
+                setExpanded(true)
+                event.currentTarget.select()
+              }
+            }}
+            onClick={() => {
+              if (!expanded) { setQuery(value); setExpanded(true) }
+            }}
+            onChange={(event) => {
+              setQuery(event.target.value)
+              setExpanded(true)
+            }}
+            className="min-w-0 flex-1 bg-transparent py-2.5 text-base text-slate-800 outline-none placeholder:text-slate-500 disabled:opacity-50 sm:text-sm"
+          />
+          <button
+            type="button"
+            disabled={disabled || saving || adding}
+            aria-label={expanded ? "Fechar opções" : "Mostrar todas as opções"}
+            aria-expanded={expanded}
+            onClick={() => {
+              setQuery("")
+              setExpanded(!expanded)
+            }}
+            className="flex h-9 w-7 shrink-0 items-center justify-center rounded text-slate-500 hover:bg-slate-100 disabled:opacity-50"
+          >
+            <ChevronDown size={16} className={expanded ? "rotate-180" : ""} />
+          </button>
+        </div>
+        {onCreated && <button type="button" disabled={disabled || saving} onClick={() => adding ? setAdding(false) : startAdding()} title="Nova descrição" aria-label="Cadastrar nova descrição" className="flex min-h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-blue-200 bg-blue-50 text-blue-600 hover:bg-blue-100 disabled:opacity-50"><Plus size={20} /></button>}
+      </div>
+      {configError && <p className="text-xs text-rose-600" role="alert">{configError}</p>}
+      {expanded && (
+        <div id={panelId} className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+          <div className="max-h-[min(200px,30dvh)] overflow-y-auto overscroll-contain p-1">
+            {results.map(d => <button type="button" key={d} onClick={() => { onChange(d); setExpanded(false); setQuery("") }} className={`flex min-h-10 w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm hover:bg-blue-50 ${d === value ? "bg-blue-50 font-medium text-blue-700" : "text-slate-700"}`}><span className="min-w-0 flex-1 break-words">{d}</span>{d === value && <Check size={16} className="shrink-0" />}</button>)}
+            {!results.length && <p className="p-3 text-center text-sm text-slate-500">Nenhuma descrição encontrada.</p>}
+          </div>
+          {onCreated && <button type="button" onClick={startAdding} className="flex min-h-11 w-full items-center gap-2 border-t border-slate-100 px-3 py-2 text-left text-sm font-medium text-blue-600 hover:bg-blue-50"><Plus size={16} /> Cadastrar nova descrição</button>}
+        </div>
+      )}
+      {adding && (
+        <div className="space-y-3 rounded-xl border border-blue-200 bg-slate-50 p-3">
+          <div className="flex items-center justify-between gap-2 text-sm font-semibold text-blue-700"><span className="flex items-center gap-2"><Plus size={17} /> Nova descrição</span><button type="button" disabled={saving} onClick={() => setAdding(false)} aria-label="Fechar cadastro" className="p-2 text-slate-500"><X size={16} /></button></div>
+          <label className="block space-y-1 text-xs font-medium text-slate-600"><span>Descrição</span><input autoFocus value={name} disabled={saving} onChange={e => { setName(e.target.value); setError("") }} placeholder="Ex.: FARMÁCIA" className="w-full min-w-0 rounded-lg border border-slate-300 bg-white p-2.5 text-base uppercase text-slate-800 outline-none focus:ring-2 focus:ring-blue-500 sm:text-sm" /></label>
+          <label className="block space-y-1 text-xs font-medium text-slate-600"><span>Categoria</span><select value={category} disabled={saving} onChange={e => setCategory(e.target.value)} className="w-full min-w-0 rounded-lg border border-slate-300 bg-white p-2.5 text-base text-slate-800 outline-none focus:ring-2 focus:ring-blue-500 sm:text-sm"><option value="">Selecione uma categoria</option>{categories.map(c => <option key={c} value={c}>{c}</option>)}</select></label>
+          <p className="text-xs text-slate-500">{categories.length ? "Novas categorias podem ser cadastradas em Configurações." : "Nenhuma categoria disponível. Cadastre uma em Configurações."}</p>
+          {(duplicate || error) && <p role="alert" className="text-xs text-rose-600">{error || "Essa descrição já existe."}</p>}
+          <div className="grid grid-cols-2 gap-2 sm:flex sm:justify-end"><button type="button" disabled={saving} onClick={() => setAdding(false)} className="min-h-10 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 disabled:opacity-50">Cancelar</button><button type="button" disabled={!canCreate} onClick={() => void createDescription()} className="min-h-10 rounded-lg bg-gradient-to-r from-blue-600 to-indigo-600 px-3 py-2 text-sm font-medium text-white disabled:opacity-50">{saving ? "Adicionando..." : "Adicionar"}</button></div>
+        </div>
+      )}
+    </div>
+  )
 }

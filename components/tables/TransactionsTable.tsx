@@ -68,7 +68,13 @@ export default function TransactionsTable({ transactions }: Props) {
   const [deleteModalOpen, setDeleteModalOpen] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState<Transaction | null>(null)
   const [deleteAlsoRelated, setDeleteAlsoRelated] = useState(true)
+  const [deleteHasLinked, setDeleteHasLinked] = useState(false)
   const [isDeleting, setIsDeleting] = useState(false)
+  const [bulkDeleteTarget, setBulkDeleteTarget] = useState<{
+    ids: string[]
+    selectedCount: number
+    linkedCount: number
+  } | null>(null)
   function getLinkedTransaction(transaction: Transaction) {
     if (transaction.related_transaction_id) {
       return transactions.find((t) => t.id === transaction.related_transaction_id) || null
@@ -422,18 +428,14 @@ const selectedTotal = useMemo(()=>{
     setBulkDate("")
     setBulkStatus("")
   }
-  function askDeleteTransaction(transaction: Transaction) {
-    const linked = getLinkedTransaction(transaction)
+function askDeleteTransaction(transaction: Transaction) {
+  const linked = getLinkedTransaction(transaction)
 
-    if (linked) {
-      setDeleteTarget(transaction)
-      setDeleteAlsoRelated(true)
-      setDeleteModalOpen(true)
-      return
-    }
-
-    deleteWithChoice(transaction, false)
-  }
+  setDeleteTarget(transaction)
+  setDeleteHasLinked(!!linked)
+  setDeleteAlsoRelated(!!linked)
+  setDeleteModalOpen(true)
+}
   async function confirmDeleteTransaction() {
     if (!deleteTarget || isDeleting) return
 
@@ -492,7 +494,9 @@ const selectedTotal = useMemo(()=>{
       await loadTransactions(userId)
     }
   }
-  async function deleteSelected() {
+  function deleteSelected() {
+    if (selected.length === 0 || isBulkUpdating || isDeleting || bulkDeleteTarget) return
+
     const idsToDelete = new Set<string>()
 
     transactions.forEach((t) => {
@@ -513,13 +517,39 @@ const selectedTotal = useMemo(()=>{
       }
     })
 
-    for (const id of idsToDelete) {
-      await deleteTransaction(id)
-    }
+    if (idsToDelete.size === 0) return
 
-    setSelected([])
+    const ids = [...idsToDelete]
+    const linkedCount = ids.filter(
+      (id) => !selected.includes(id)
+    ).length
+
+    // Guarda os IDs antes de abrir o modal, sem excluir nada.
+    setBulkDeleteTarget({
+      ids,
+      selectedCount: ids.length - linkedCount,
+      linkedCount
+    })
   }
-async function updateSelectedDate() {
+
+  async function confirmBulkDelete() {
+    if (!bulkDeleteTarget || isDeleting || isBulkUpdating) return
+
+    setIsDeleting(true)
+
+    try {
+      for (const id of bulkDeleteTarget.ids) {
+        await deleteTransaction(id)
+      }
+
+      setSelected([])
+      setBulkDeleteTarget(null)
+    } finally {
+      setIsDeleting(false)
+    }
+  }
+
+  async function updateSelectedDate() {
   if (!bulkDate || selected.length === 0 || isBulkUpdating) return
 
   setIsBulkUpdating(true)
@@ -933,7 +963,7 @@ return unique.sort((a, b) => {
         <button
           type="button"
           onClick={deleteSelected}
-          disabled={isBulkUpdating}
+          disabled={isBulkUpdating || isDeleting}
           className="
             ml-auto hidden h-9 shrink-0
             items-center justify-center gap-2
@@ -1072,7 +1102,7 @@ return unique.sort((a, b) => {
         <button
           type="button"
           onClick={deleteSelected}
-          disabled={isBulkUpdating}
+          disabled={isBulkUpdating || isDeleting}
           className="
             inline-flex h-12 w-full
             items-center justify-center gap-2
@@ -1690,79 +1720,241 @@ return unique.sort((a, b) => {
       </table>
     </div>
 
-      {deleteModalOpen && deleteTarget && (
+      {/* Modal de confirmação de exclusão em massa */}
+      {mounted && bulkDeleteTarget && createPortal(
         <div className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-900/45 backdrop-blur-sm p-4">
-          <div className="w-full max-w-md rounded-3xl border border-slate-200 bg-white shadow-2xl overflow-hidden">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="bulk-delete-title"
+            className="w-full max-w-md max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-3xl border border-slate-200 bg-white shadow-2xl"
+          >
             <div className="bg-gradient-to-r from-slate-900 via-slate-800 to-slate-900 px-6 py-5 text-white">
               <div className="flex items-center gap-3">
-                <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-white/10">
+                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-white/10">
                   <ShieldAlert size={22} />
                 </div>
                 <div>
-                  <h3 className="text-lg font-semibold">Confirmar exclusão</h3>
+                  <h3 id="bulk-delete-title" className="text-lg font-semibold">
+                    Confirmar exclusão em massa
+                  </h3>
                   <p className="text-sm text-slate-300">
-                    Esse lançamento possui vínculo com outro lançamento.
+                    Deseja realmente excluir os lançamentos selecionados?
                   </p>
                 </div>
               </div>
             </div>
 
             <div className="px-6 py-5 space-y-4">
+              <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 space-y-3">
+                <div className="flex items-center justify-between gap-3 text-sm text-slate-600">
+                  <span>Lançamentos selecionados</span>
+                  <span className="font-semibold text-slate-800">{bulkDeleteTarget.selectedCount}</span>
+                </div>
+                {bulkDeleteTarget.linkedCount > 0 && (
+                  <div className="flex items-center justify-between gap-3 text-sm text-amber-700">
+                    <span>Vinculados adicionais</span>
+                    <span className="font-semibold">{bulkDeleteTarget.linkedCount}</span>
+                  </div>
+                )}
+                <div className="flex items-center justify-between gap-3 border-t border-slate-200 pt-3 font-semibold text-slate-800">
+                  <span>Total de lançamentos a excluir</span>
+                  <span className="text-lg text-rose-600">{bulkDeleteTarget.ids.length}</span>
+                </div>
+              </div>
+
+              {bulkDeleteTarget.linkedCount > 0 && (
+                <div className="flex items-start gap-3 rounded-2xl border border-amber-100 bg-amber-50 p-4 text-sm text-amber-700">
+                  <Link2 size={20} className="shrink-0" />
+                  <p>Os lançamentos vinculados adicionais também serão excluídos.</p>
+                </div>
+              )}
+
+              <div className="flex items-start gap-3 rounded-2xl border border-rose-100 bg-rose-50 p-4">
+                <AlertTriangle size={20} className="shrink-0 text-rose-600" />
+                <div>
+                  <p className="font-medium text-rose-700">Atenção</p>
+                  <p className="mt-1 text-sm text-rose-600">
+                    Esta ação não poderá ser desfeita.
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap justify-end gap-3 px-6 py-5 border-t border-slate-100 bg-slate-50">
+              <button
+                type="button"
+                autoFocus
+                disabled={isDeleting}
+                onClick={() => setBulkDeleteTarget(null)}
+                className="px-4 py-2 rounded-xl bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 transition disabled:opacity-60"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={isDeleting || isBulkUpdating}
+                onClick={confirmBulkDelete}
+                className="px-4 py-2 rounded-xl bg-gradient-to-r from-red-600 to-rose-600 text-white hover:from-red-700 hover:to-rose-700 transition shadow-lg disabled:opacity-60"
+              >
+                {isDeleting ? "Excluindo..." : "Confirmar exclusão"}
+              </button>
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
+
+      {/* Modal de confirmação de exclusão */}
+      {deleteModalOpen && deleteTarget && (
+        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-900/45 backdrop-blur-sm p-4">
+
+          <div className="w-full max-w-md rounded-3xl border border-slate-200 bg-white shadow-2xl overflow-hidden">
+
+            {/* Cabeçalho */}
+            <div className="bg-gradient-to-r from-slate-900 via-slate-800 to-slate-900 px-6 py-5 text-white">
+
+              <div className="flex items-center gap-3">
+
+                <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-white/10">
+                  <ShieldAlert size={22} />
+                </div>
+
+                <div>
+                  <h3 className="text-lg font-semibold">
+                    Confirmar exclusão
+                  </h3>
+
+                  <p className="text-sm text-slate-300">
+                    {deleteHasLinked
+                      ? "Esse lançamento possui vínculo com outro lançamento."
+                      : "Deseja realmente excluir este lançamento?"
+                    }
+                  </p>
+                </div>
+
+              </div>
+
+            </div>
+
+            {/* Conteúdo */}
+            <div className="px-6 py-5 space-y-4">
+
+              {/* Informações do lançamento */}
               <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
-                <p className="text-sm text-slate-500 mb-1">Lançamento selecionado</p>
-                <p className="font-semibold text-slate-800">{deleteTarget.description}</p>
+
+                <p className="text-sm text-slate-500 mb-1">
+                  Lançamento selecionado
+                </p>
+
+                <p className="font-semibold text-slate-800">
+                  {deleteTarget.description}
+                </p>
+
                 <p className="text-sm text-slate-500">
                   {money(deleteTarget.value)} • {formatDate(deleteTarget.date)}
                 </p>
+
               </div>
 
-              <label className="flex items-start gap-3 rounded-2xl border border-slate-200 p-4 hover:bg-slate-50 transition cursor-pointer">
-                <input
-                  type="radio"
-                  name="delete-linked-choice"
-                  checked={deleteAlsoRelated === true}
-                  onChange={() => setDeleteAlsoRelated(true)}
-                  className="mt-1"
-                />
-                <div>
-                  <span className="flex items-center gap-2 font-medium text-slate-800">
-                    <Link2 size={16} className="text-indigo-600" />
-                    Excluir também o lançamento vinculado
-                  </span>
-                  <p className="text-sm text-slate-500 mt-1">
-                    Principal e estorno/reembolso serão removidos juntos.
-                  </p>
-                </div>
-              </label>
+              {/* Verifica se existe lançamento vinculado */}
+              {deleteHasLinked ? (
 
-              <label className="flex items-start gap-3 rounded-2xl border border-slate-200 p-4 hover:bg-slate-50 transition cursor-pointer">
-                <input
-                  type="radio"
-                  name="delete-linked-choice"
-                  checked={deleteAlsoRelated === false}
-                  onChange={() => setDeleteAlsoRelated(false)}
-                  className="mt-1"
-                />
-                <div>
-                  <span className="flex items-center gap-2 font-medium text-slate-800">
-                    <AlertTriangle size={16} className="text-amber-600" />
-                    Excluir somente este lançamento
-                  </span>
-                  <p className="text-sm text-slate-500 mt-1">
-                    O vínculo será removido e o outro lançamento continuará existindo.
-                  </p>
+                <>
+
+                  {/* Excluir ambos os lançamentos */}
+                  <label className="flex items-start gap-3 rounded-2xl border border-slate-200 p-4 hover:bg-slate-50 transition cursor-pointer">
+
+                    <input
+                      type="radio"
+                      name="delete-linked-choice"
+                      checked={deleteAlsoRelated === true}
+                      onChange={() => setDeleteAlsoRelated(true)}
+                      className="mt-1"
+                    />
+
+                    <div>
+
+                      <span className="flex items-center gap-2 font-medium text-slate-800">
+                        <Link2 size={16} className="text-indigo-600" />
+                        Excluir também o lançamento vinculado
+                      </span>
+
+                      <p className="text-sm text-slate-500 mt-1">
+                        Principal e estorno/reembolso serão removidos juntos.
+                      </p>
+
+                    </div>
+
+                  </label>
+
+                  {/* Excluir somente o lançamento selecionado */}
+                  <label className="flex items-start gap-3 rounded-2xl border border-slate-200 p-4 hover:bg-slate-50 transition cursor-pointer">
+
+                    <input
+                      type="radio"
+                      name="delete-linked-choice"
+                      checked={deleteAlsoRelated === false}
+                      onChange={() => setDeleteAlsoRelated(false)}
+                      className="mt-1"
+                    />
+
+                    <div>
+
+                      <span className="flex items-center gap-2 font-medium text-slate-800">
+                        <AlertTriangle size={16} className="text-amber-600" />
+                        Excluir somente este lançamento
+                      </span>
+
+                      <p className="text-sm text-slate-500 mt-1">
+                        O vínculo será removido e o outro lançamento continuará existindo.
+                      </p>
+
+                    </div>
+
+                  </label>
+
+                </>
+
+              ) : (
+
+                /* Aviso para lançamentos sem vínculo */
+                <div className="flex items-start gap-3 rounded-2xl border border-rose-100 bg-rose-50 p-4">
+
+                  <AlertTriangle
+                    size={20}
+                    className="shrink-0 text-rose-600"
+                  />
+
+                  <div>
+
+                    <p className="font-medium text-rose-700">
+                      Atenção
+                    </p>
+
+                    <p className="mt-1 text-sm text-rose-600">
+                      Esta ação não poderá ser desfeita.
+                    </p>
+
+                  </div>
+
                 </div>
-              </label>
+
+              )}
+
             </div>
 
+            {/* Botões */}
             <div className="flex justify-end gap-3 px-6 py-5 border-t border-slate-100 bg-slate-50">
+
               <button
+                disabled={isDeleting}
                 onClick={() => {
                   setDeleteModalOpen(false)
                   setDeleteTarget(null)
                   setDeleteAlsoRelated(true)
                 }}
-                className="px-4 py-2 rounded-xl bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 transition"
+                className="px-4 py-2 rounded-xl bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 transition disabled:opacity-60"
               >
                 Cancelar
               </button>
@@ -1774,8 +1966,11 @@ return unique.sort((a, b) => {
               >
                 {isDeleting ? "Excluindo..." : "Confirmar exclusão"}
               </button>
+
             </div>
+
           </div>
+
         </div>
       )}
 

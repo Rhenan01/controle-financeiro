@@ -1,7 +1,7 @@
 "use client"
 
 import Link from "next/link"
-import Image from "next/image"
+import { FinanceMascot } from "@/components/landing/FinanceMascot"
 
 import {
   LayoutDashboard,
@@ -476,16 +476,8 @@ export default function Sidebar() {
       </nav>
 
 
-      {/* =====================================================
+            {/* =====================================================
           ÁREA LIVRE / FIN
-
-          O flex-1 absorve o espaço disponível.
-
-          O Fin:
-          - só aparece no desktop;
-          - some em telas baixas;
-          - não interfere no perfil;
-          - não aparece no menu inferior mobile.
       ===================================================== */}
 
       <div
@@ -495,133 +487,46 @@ export default function Sidebar() {
           min-h-0
           flex-1
 
-          lg:flex
-          lg:items-center
-          lg:justify-center
-
-          [@media(max-height:720px)]:hidden
+          lg:block
         "
       >
 
+        {/* Mascote animado */}
         <div
           className="
-            group
+            absolute
+            left-1/2
+            top-1/2
 
-            relative
+            -translate-x-1/2
+            -translate-y-1/2
 
-            flex
-            flex-col
-            items-center
-            justify-center
-
-            opacity-80
-
-            transition-all
-            duration-300
-
-            hover:opacity-100
-            hover:-translate-y-1
+            [@media(max-height:720px)]:hidden
           "
         >
 
-          {/* Glow atrás do Fin */}
           <div
             className="
-              absolute
+              origin-center
 
-              h-24
-              w-24
+              scale-[0.32]
+              xl:scale-[0.40]
+              2xl:scale-[0.48]
 
-              rounded-full
-
-              bg-blue-500/10
-
-              blur-2xl
-
-              transition-all
+              transition-transform
               duration-300
 
-              group-hover:bg-blue-500/15
-            "
-          />
-
-
-          {/*
-            IMPORTANTE:
-
-            Coloque aqui o caminho real da imagem
-            do Fin usada na tela de login.
-
-            Exemplo:
-            /fin.png
-            /images/fin.png
-            /mascote-fin.png
-          */}
-
-          <Image
-            src="/fin.png"
-            alt="Fin"
-            width={95}
-            height={95}
-            priority={false}
-            className="
-              relative
-              z-10
-
-              h-auto
-              w-[76px]
-
-              object-contain
-
-              drop-shadow-[0_10px_18px_rgba(37,99,235,0.15)]
-
-              xl:w-[88px]
-
-              [@media(max-height:800px)]:w-[68px]
-            "
-          />
-
-
-          <span
-            className="
-              relative
-              z-10
-
-              mt-1
-
-              text-[10px]
-              font-medium
-
-              tracking-wide
-
-              text-slate-500
+              [@media(max-height:800px)]:scale-[0.28]
             "
           >
-            Fin
-          </span>
+
+            <FinanceMascot state="idle" />
+
+          </div>
 
         </div>
 
       </div>
-
-
-      {/*
-        Quando o Fin some por falta de altura,
-        este espaço flexível continua empurrando
-        o perfil para baixo.
-      */}
-
-      <div
-        className="
-          hidden
-          flex-1
-
-          lg:block
-
-          min-[721px]:hidden
-        "
-      />
-
 
       {/* =====================================================
           PERFIL

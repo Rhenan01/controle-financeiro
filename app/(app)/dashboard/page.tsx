@@ -563,7 +563,59 @@ export default function Dashboard() {
 
     }, [financialMonths])
 
+  // Data atual no horário local
+  const today = new Date()
+    .toLocaleDateString("sv-SE")
 
+  // Verifica se o período selecionado já terminou
+  const isPastPeriod =
+    !!financialRange &&
+    financialRange.end < today
+
+  // Calcula o líquido acumulado até o mês selecionado
+  const liquidoAcumuladoAteMes = useMemo(() => {
+
+    if (
+      !financialRange ||
+      !currentMonthStart ||
+      isPastPeriod
+    ) {
+      return null
+    }
+
+    let acumulado = 0
+
+    transactions.forEach((t) => {
+
+      if (
+        t.date >= currentMonthStart &&
+        t.date <= financialRange.end &&
+        (
+          t.status === "PAGO" ||
+          t.status === "PREVISTO"
+        )
+      ) {
+
+        if (t.type === "ENTRADA") {
+          acumulado += t.value
+        }
+
+        if (t.type === "SAÍDA") {
+          acumulado -= t.value
+        }
+
+      }
+
+    })
+
+    return acumulado
+
+  }, [
+    transactions,
+    currentMonthStart,
+    financialRange,
+    isPastPeriod
+  ])
   const metrics =
     useMemo(() => {
 
@@ -1159,46 +1211,44 @@ export default function Dashboard() {
           grid
           grid-cols-1
           gap-3
-          sm:grid-cols-3
+          sm:grid-cols-2
           sm:gap-4
+          xl:grid-cols-4
           xl:gap-6
         "
       >
 
         <Card
           title="Saldo do mês"
-          value={
-            money(
-              metrics.saldo
-            )
-          }
-          dynamic={
-            metrics.saldo
-          }
+          value={money(metrics.saldo)}
+          dynamic={metrics.saldo}
         />
 
         <Card
           title="Líquido do mês"
+          value={money(metrics.liquidoMes)}
+          dynamic={metrics.liquidoMes}
+        />
+
+        <Card
+          title={`Líquido acumulado até ${financialRange.shortLabel}`}
           value={
-            money(
-              metrics.liquidoMes
-            )
+            liquidoAcumuladoAteMes !== null
+              ? money(liquidoAcumuladoAteMes)
+              : "—"
           }
-          dynamic={
-            metrics.liquidoMes
+          dynamic={liquidoAcumuladoAteMes}
+          subtitle={
+            isPastPeriod
+              ? "Período encerrado"
+              : undefined
           }
         />
 
         <Card
-          title="Líquido acumulado"
-          value={
-            money(
-              metrics.liquidoAcumulado
-            )
-          }
-          dynamic={
-            metrics.liquidoAcumulado
-          }
+          title="Líquido acumulado anual"
+          value={money(metrics.liquidoAcumulado)}
+          dynamic={metrics.liquidoAcumulado}
         />
 
       </div>
@@ -1282,37 +1332,35 @@ export default function Dashboard() {
 function Card({
   title,
   value,
-  dynamic
+  dynamic,
+  subtitle
 }: {
   title: string
   value: string
-  dynamic: number
+  dynamic: number | null
+  subtitle?: string
 }) {
 
-  let color =
-    "text-slate-800"
+  let color = "text-slate-400"
 
+  // Define a cor conforme o resultado financeiro
+  if (dynamic !== null) {
 
-  if (dynamic >= 0) {
+    if (dynamic >= 0) {
+      color = "text-emerald-600"
+    }
 
-    color =
-      "text-emerald-600"
-
-  }
-
-
-  if (dynamic < 0) {
-
-    color =
-      "text-rose-500"
+    if (dynamic < 0) {
+      color = "text-rose-500"
+    }
 
   }
-
 
   return (
 
     <div
       className="
+        relative
         min-w-0
         overflow-hidden
         rounded-2xl
@@ -1322,12 +1370,9 @@ function Card({
         p-5
         shadow-lg
         backdrop-blur-sm
-
         transition-all
         duration-300
-
         hover:shadow-xl
-
         sm:p-6
       "
     >
@@ -1345,16 +1390,30 @@ function Card({
       <h2
         className={`
           break-words
-          text-[clamp(1.35rem,3vw,1.875rem)]
+          text-[clamp(1.25rem,2.2vw,1.875rem)]
           font-semibold
           leading-tight
           tracking-tight
-
           ${color}
         `}
       >
         {value}
       </h2>
+
+        {subtitle && (
+          <p
+            className="
+              absolute
+              bottom-2
+              left-5
+              text-xs
+              text-slate-400
+              sm:left-6
+            "
+          >
+            {subtitle}
+          </p>
+        )}
 
     </div>
 
