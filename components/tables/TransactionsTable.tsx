@@ -932,7 +932,7 @@ return unique.sort((a, b) => {
     <div className="min-w-0 rounded-xl border border-slate-200 bg-white">
 
 {selected.length > 0 && (
-  <div className="border-b border-slate-200 bg-white/95 shadow-sm backdrop-blur supports-[backdrop-filter]:bg-white/80 lg:sticky lg:top-[119px] lg:z-30">
+  <div className="border-b border-slate-200 bg-white/95 shadow-sm backdrop-blur supports-[backdrop-filter]:bg-white/80">
     <div className="space-y-3 px-3 py-3 sm:px-4 lg:space-y-2 lg:py-2 xl:space-y-3 xl:py-3">
       {/* Resumo da seleção */}
       <div className="flex min-w-0 items-center gap-2">
